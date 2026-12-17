@@ -99,4 +99,164 @@ const PLANNER_DATA = {
     mersin:    { name:'Мерсин',            country:'Турция', code:'TRMER', region:'Средиземное' },
     izmir:     { name:'Измир (Алсанджак)', country:'Турция', code:'TRIZM', region:'Эгейское' },
     gemlik:    { name:'Гемлик',            country:'Турция', code:'TRGEM', region:'Мармара' },
-    iskenderun:{ name:'Искендерун
+    iskenderun:{ name:'Искендерун', country:'Турция', code:'TRISK', region:'Средиземное' }
+  },
+  seaVessels: {
+    bulk:{ name:'Балкер', capacity:'30 000–80 000 т', rate:0.012, unit:'1 судно' },
+    container:{ name:'Контейнеровоз', capacity:'1 000–5 000 TEU', rate:0.018, unit:'1 контейнеровоз' },
+    tanker:{ name:'Танкер', capacity:'30 000–100 000 т', rate:0.015, unit:'1 танкер' }
+  }
+};
+
+function updatePlanner() {
+  const from = document.getElementById('pl-from').value;
+  const mode = document.getElementById('pl-mode').value;
+  const dest = document.getElementById('pl-dest').value;
+  const cargo = document.getElementById('pl-cargo').value;
+  const volume = parseInt(document.getElementById('pl-volume').value, 10) || 0;
+
+  const fieldDest = document.getElementById('field-dest');
+  const fieldSeaDest = document.getElementById('field-sea-dest');
+  const fieldSeaVessel = document.getElementById('field-sea-vessel');
+  if (fieldDest) fieldDest.style.display = mode === 'sea' ? 'none' : '';
+  if (fieldSeaDest) fieldSeaDest.style.display = mode === 'sea' ? '' : 'none';
+  if (fieldSeaVessel) fieldSeaVessel.style.display = mode === 'sea' ? '' : 'none';
+
+  if (mode === 'sea') {
+    const seaDestKey = document.getElementById('pl-sea-dest')?.value;
+    const vesselKey = document.getElementById('pl-sea-vessel')?.value;
+    const seaDest = PLANNER_DATA.seaPortsTo[seaDestKey];
+    const vessel = PLANNER_DATA.seaVessels[vesselKey];
+    if (!seaDest || !vessel) {
+      document.getElementById('planner-result').innerHTML = '<div style="color:var(--muted);padding:30px;text-align:center">Выберите порт назначения и тип судна</div>';
+      return;
+    }
+    const costPerTon = vessel.rate * volume;
+    const requiredDocs = ['КОНОСАМЕНТ', 'Декларация груза', 'Таможенная декларация'];
+    document.getElementById('planner-result').innerHTML =
+      '<div class="terminal-card">' +
+        '<div class="tc-head"><div>' +
+          '<div class="tc-name">' + seaDest.name + '</div>' +
+          '<div class="tc-code">Код порта: ' + seaDest.code + '</div>' +
+        '</div><span class="tag green">🚢 Морская</span></div>' +
+        '<div class="tc-row"><span class="k">Страна</span><span class="v">' + seaDest.country + '</span></div>' +
+        '<div class="tc-row"><span class="k">Регион</span><span class="v">' + seaDest.region + '</span></div>' +
+        '<div class="tc-row"><span class="k">Тип судна</span><span class="v">' + vessel.name + '</span></div>' +
+        '<div class="tc-row"><span class="k">Вместимость</span><span class="v">' + vessel.capacity + '</span></div>' +
+      '</div>' +
+      '<div class="route-summary">' +
+        '<div class="rs-title">📋 Сводка морского маршрута</div>' +
+        '<div class="rs-line">Пункт отправления: <b>' + (PLANNER_DATA.seaPortsFrom[from]?.name || 'Не указан') + '</b></div>' +
+        '<div class="rs-line">Пункт назначения: <b>' + seaDest.name + '</b></div>' +
+        '<div class="rs-line">Тип груза: <b>' + document.querySelector('#pl-cargo option:checked').textContent + '</b></div>' +
+        '<div class="rs-line">Объем: <b>' + volume.toLocaleString('ru-RU') + ' т</b></div>' +
+        '<div class="rs-line" style="margin-top:10px;font-size:16px">Расчетная стоимость: <b>' + costPerTon.toLocaleString('ru-RU') + ' ₽</b></div>' +
+      '</div>' +
+      '<div style="margin-top:14px"><div style="font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.8px;font-weight:800;margin-bottom:8px">Обязательные документы</div>' +
+        requiredDocs.map(function(d) { return '<span class="tag amber">' + d + '</span>'; }).join(' ') +
+      '</div>';
+    renderPortLoads();
+    return;
+  }
+
+  const terminal = PLANNER_DATA.terminals[dest];
+  const distance = PLANNER_DATA.distances[from]?.[dest] || 0;
+  const city = PLANNER_DATA.cities[from];
+  if (!terminal || !city) {
+    document.getElementById('planner-result').innerHTML = '<div style="color:var(--muted);padding:30px;text-align:center">Выберите маршрут</div>';
+    return;
+  }
+  const rateData = mode === 'rail' ? PLANNER_DATA.railRates[cargo] : PLANNER_DATA.autoRates[cargo];
+  const costPerTon = rateData.rate * distance;
+  const totalCost = costPerTon * volume;
+  const costBn = (totalCost / 1e9).toFixed(2);
+  const unit = mode === 'rail'
+    ? '~' + Math.ceil(volume / 65) + ' вагонов-хопперов'
+    : '~' + Math.ceil(volume / 20) + ' рейсов (20 т)';
+
+  const requiredDocs = terminal.docs.map(function(d) {
+    if (d === 'ГУ-12') return '<span class="doc-required">⚠️ ГУ-12 обязательна</span>';
+    return '<span class="tag amber">' + d + '</span>';
+  }).join(' ');
+
+  document.getElementById('planner-result').innerHTML =
+    '<div class="terminal-card">' +
+      '<div class="tc-head">' +
+        '<div>' +
+          '<div class="tc-name">' + terminal.name + '</div>' +
+          '<div class="tc-code">Код ТЛЦ: ' + terminal.code + '</div>' +
+        '</div>' +
+        '<span class="tag green">' + (mode === 'rail' ? '🚂 ЖД' : '🚛 Авто') + '</span>' +
+      '</div>' +
+      '<div class="tc-row"><span class="k">Оператор</span><span class="v">' + terminal.operator + '</span></div>' +
+      '<div class="tc-row"><span class="k">Адрес</span><span class="v">' + terminal.address + '</span></div>' +
+      '<div class="tc-row"><span class="k">Тип</span><span class="v">' + terminal.type + '</span></div>' +
+      '<div class="tc-row"><span class="k">Мощность</span><span class="v">' + terminal.capacity + '</span></div>' +
+      '<div class="tc-row"><span class="k">Контейнеры</span><span class="v">' + terminal.container + '</span></div>' +
+      '<div class="tc-row"><span class="k">Причалы</span><span class="v">' + terminal.platforms + '</span></div>' +
+      '<div class="tc-row"><span class="k">Склады</span><span class="v">' + terminal.warehouses + '</span></div>' +
+      '<div class="tc-row"><span class="k">Краны</span><span class="v">' + terminal.cranes + '</span></div>' +
+      '<div class="tc-row"><span class="k">Рефрозетки</span><span class="v">' + terminal.reefer + '</span></div>' +
+      '<div class="tc-row"><span class="k">ЖД-станция</span><span class="v">' + terminal.rail + '</span></div>' +
+    '</div>' +
+    '<div class="route-summary">' +
+      '<div class="rs-title">📋 Сводка маршрута</div>' +
+      '<div class="rs-line"><b>' + city.name + '</b> (' + city.station + ') → <b>' + terminal.name + '</b></div>' +
+      '<div class="rs-line">Расстояние: <b>' + distance.toLocaleString('ru-RU') + ' км</b></div>' +
+      '<div class="rs-line">Транспорт: <b>' + (mode === 'rail' ? 'Железная дорога' : 'Автотранспорт') + '</b></div>' +
+      '<div class="rs-line">' + unit + '</div>' +
+      '<div class="rs-line">Ставка: <b>' + rateData.rate + ' ₽/т·км</b> <span style="color:var(--muted)">(' + rateData.note + ')</span></div>' +
+      '<div class="rs-line" style="margin-top:10px;font-size:16px">Стоимость перевозки: <b>' + costPerTon.toLocaleString('ru-RU') + ' ₽/т</b></div>' +
+      '<div class="rs-line" style="font-size:16px">Итого за ' + volume.toLocaleString('ru-RU') + ' т: <b>' + costBn + ' млрд ₽</b></div>' +
+    '</div>' +
+    '<div style="margin-top:14px">' +
+      '<div style="font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.8px;font-weight:800;margin-bottom:8px">Обязательные документы</div>' +
+      requiredDocs +
+      (terminal.gu12 ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">ГУ-12 — заявка на перевозку, оформляется через АС ЭТРАН не позднее чем за 10 дней до отправки.</div>' : '') +
+    '</div>' +
+    '<div class="callout" style="margin-top:14px;font-size:12.5px"><b>Примечание:</b> ' + terminal.note + '</div>';
+
+  renderPortLoads();
+}
+
+function renderPortLoads() {
+  const html = Object.values(PLANNER_DATA.ports).map(function(p) {
+    const color = p.load >= 80 ? 'var(--red)' : p.load >= 60 ? 'var(--accent)' : 'var(--green)';
+    const label = p.load >= 80 ? 'Критическая' : p.load >= 60 ? 'Высокая' : 'Нормальная';
+    return '<div class="port-load">' +
+      '<span class="pl-name">' + p.name + '</span>' +
+      '<span style="font-size:11px;color:' + color + ';font-weight:700;min-width:80px">' + label + '</span>' +
+      '<div class="pl-bar"><div class="pl-fill" style="width:' + p.load + '%;background:' + color + '"></div></div>' +
+      '<span class="pl-pct" style="color:' + color + '">' + p.load + '%</span>' +
+      '<span style="font-size:11px;color:var(--muted);min-width:40px">' + p.trend + '</span>' +
+    '</div>';
+  }).join('');
+  const container = document.getElementById('port-loads');
+  if (container) container.innerHTML = html;
+}
+
+async function renderPlanner() {
+  const r = await fetch('/planner.html');
+  document.getElementById('content').innerHTML = await r.text();
+
+  const seaDestSelect = document.getElementById('pl-sea-dest');
+  if (seaDestSelect) {
+    seaDestSelect.innerHTML = Object.entries(PLANNER_DATA.seaPortsTo).map(function(entry) {
+      return '<option value="' + entry[0] + '">' + entry[1].name + '</option>';
+    }).join('');
+  }
+  const vesselSelect = document.getElementById('pl-sea-vessel');
+  if (vesselSelect) {
+    vesselSelect.innerHTML = Object.entries(PLANNER_DATA.seaVessels).map(function(entry) {
+      return '<option value="' + entry[0] + '">' + entry[1].name + '</option>';
+    }).join('');
+  }
+
+  updatePlanner();
+  setInterval(function() {
+    Object.values(PLANNER_DATA.ports).forEach(function(p) {
+      p.load = Math.max(10, Math.min(95, p.load + Math.floor(Math.random() * 5 - 2)));
+    });
+    renderPortLoads();
+  }, 30000);
+}
